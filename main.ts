@@ -1,82 +1,65 @@
-// Entry program for the make.fun Boost X daily bounty, round
-// boost-x-daily-20261215-2000 (opens 16 Dec 2026 03:00 WIB, closes
-// 17 Dec 2026 03:00 WIB).
+// Boost X, round boost-x-daily-20261215-2000.
 //
-// The real entry is the four X posts named in POSTS.json. Each one quotes
-// or replies directly to a different recent @makefunai post from the
-// pool (floor post 2130763312912814529 onwards), was posted from the
-// public account @zkii_gr, carries make.fun or @makefunai plus this
-// round's play code in its own words, and @zkii_gr liked every
-// @makefunai post it answered. The house reads POSTS.json from this
-// repository and the engagement counts from X itself.
+// Four posts from @zkii_gr are the entry; this file is only the courier.
+// It reads POSTS.json next to itself (or in MAKEFUN_BOT_DIR), sanity
+// checks the list, and drops an untouched copy into MAKEFUN_OUTPUT_DIR
+// so the house scores exactly the addresses we entered with.
 //
-// This program only hands the list over: it validates POSTS.json, then
-// writes the exact same bytes into the output directory and exits 0.
-// Nothing it writes is scored.
-//
-// Local run:
+// Run locally:
 //   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const POST_ADDRESS =
-  /^https:\/\/(www\.|mobile\.)?(x\.com|twitter\.com)\/[^/]+\/status\/\d+$/;
+const STATUS_URL = /^https:\/\/(www\.|mobile\.)?(x\.com|twitter\.com)\/([^/]+)\/status\/(\d+)$/;
 
-function directoryFrom(envName: string, fallback: string): string {
-  const value = process.env[envName];
-  return value !== undefined && value !== "" ? value : fallback;
+function envDir(name: string, fallback: string): string {
+  const value = process.env[name]?.trim();
+  return value ? value : fallback;
 }
 
-function fail(message: string): never {
-  console.error(`boost-x 20261215 entry: ${message}`);
+function bail(reason: string): never {
+  console.error(`boost-x-20261215: ${reason}`);
   process.exit(1);
 }
 
-function readPosts(sourceDir: string): Buffer {
-  const sourcePath = join(sourceDir, "POSTS.json");
-  let raw: Buffer;
+function loadEntry(botDir: string): Buffer {
+  const path = join(botDir, "POSTS.json");
+  let bytes: Buffer;
   try {
-    raw = readFileSync(sourcePath);
-  } catch (error) {
-    fail(`could not read ${sourcePath}: ${(error as Error).message}`);
+    bytes = readFileSync(path);
+  } catch (err) {
+    bail(`cannot read ${path} (${(err as Error).message})`);
   }
-
-  let parsed: unknown;
+  let data: unknown;
   try {
-    parsed = JSON.parse(raw.toString("utf8"));
-  } catch (error) {
-    fail(`POSTS.json is not valid JSON: ${(error as Error).message}`);
+    data = JSON.parse(bytes.toString("utf8"));
+  } catch (err) {
+    bail(`POSTS.json does not parse (${(err as Error).message})`);
   }
-
-  if (parsed === null || typeof parsed !== "object") {
-    fail("POSTS.json must hold an object with a posts list");
+  const posts = (data as { posts?: unknown } | null)?.posts;
+  if (!Array.isArray(posts) || posts.length === 0 || posts.length > 4) {
+    bail("posts must be a list of 1 to 4 addresses");
   }
-  const posts = (parsed as { posts?: unknown }).posts;
-  if (!Array.isArray(posts) || posts.length < 1 || posts.length > 4) {
-    fail("POSTS.json must name between 1 and 4 posts");
-  }
-  const seen = new Set<string>();
+  const unique = new Set<string>();
+  const handles = new Set<string>();
   for (const post of posts) {
-    if (typeof post !== "string" || !POST_ADDRESS.test(post)) {
-      fail(`not a post address: ${String(post)}`);
-    }
-    if (seen.has(post)) {
-      fail(`post named twice: ${post}`);
-    }
-    seen.add(post);
+    const match = typeof post === "string" ? STATUS_URL.exec(post) : null;
+    if (!match) bail(`bad post address: ${String(post)}`);
+    if (unique.has(post)) bail(`duplicate post address: ${post}`);
+    unique.add(post);
+    handles.add(match[3].toLowerCase());
   }
-  return raw;
+  // Every entered post must come from the one account that played.
+  if (handles.size !== 1) {
+    bail(`posts span ${handles.size} accounts, expected exactly one`);
+  }
+  return bytes;
 }
 
-function main(): void {
-  const sourceDir = directoryFrom("MAKEFUN_BOT_DIR", "/bot");
-  const targetDir = directoryFrom("MAKEFUN_OUTPUT_DIR", "/output");
-  // Validate first, write second: a malformed list must fail the run
-  // loudly instead of handing the house a file it would refuse anyway.
-  const raw = readPosts(sourceDir);
-  mkdirSync(targetDir, { recursive: true });
-  writeFileSync(join(targetDir, "POSTS.json"), raw);
-}
-
-main();
+const botDir = envDir("MAKEFUN_BOT_DIR", "/bot");
+const outDir = envDir("MAKEFUN_OUTPUT_DIR", "/output");
+const entry = loadEntry(botDir);
+mkdirSync(outDir, { recursive: true });
+writeFileSync(join(outDir, "POSTS.json"), entry);
+console.log("boost-x-20261215: POSTS.json handed over");
